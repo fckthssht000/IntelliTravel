@@ -1,3 +1,5 @@
 # Ignore dependencies
 node_modules/
 vendor/
+
+backend/.env*
