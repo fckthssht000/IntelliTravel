@@ -2,4 +2,6 @@
 node_modules/
 vendor/
 
-backend/.env*
+# Ignore environment files
+.env
+.DS_Store
