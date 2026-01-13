@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Zap, Check, RefreshCw } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTrip } from '../hooks/useTrip';
+import api from '../lib/axios';
 import ItineraryTimeline from '../components/ItineraryTimeline';
 
 export default function AutoItineraryPage() {
@@ -25,44 +26,62 @@ export default function AutoItineraryPage() {
     }, [currentTrip]);
 
     const generateRecommendations = async () => {
-        setGenerating(true);
-        try {
-            // Fetch recommendations from backend
-            const response = await fetch(`/api/trips/${tripId}/recommendations`);
-            const data = await response.json();
-            setRecommendations(data);
-        } catch (e) {
-            console.error('Failed to generate recommendations:', e);
-        } finally {
-            setGenerating(false);
-        }
-    };
+  setGenerating(true);
+  try {
+    const { data } = await api.get(`/trips/${tripId}/recommendations`);
+    console.log('Recommendations response:', data);
+
+    const raw = Array.isArray(data.recommendations) ? data.recommendations : [];
+
+    const normalized = raw.map((r, idx) => ({
+      id: r.id ?? idx,
+      day: r.day ?? 1,
+      order: r.order ?? 0,
+      name: r.name ?? `${r.type} Activity`,
+      type: r.type ?? 'activity',
+      time: r.time ?? '09:00',
+      duration: r.duration ?? 60,
+      score: r.score ?? null,
+      lat: r.lat ?? null,
+      lng: r.lng ?? null,
+    }));
+
+    setRecommendations(normalized);
+  } catch (e) {
+    console.error('Failed to generate recommendations:', e);
+  } finally {
+    setGenerating(false);
+  }
+};
+
 
     const handleAcceptRecommendations = async () => {
-        setLoading(true);
-        try {
-            // Add all recommendations to itinerary
-            for (const rec of recommendations) {
-                await addToItinerary({
-                    trip_id: tripId,
-                    place_id: `rec_${rec.id}`,
-                    place_name: rec.name || `${rec.type} on Day ${rec.day}`,
-                    lat: rec.lat,
-                    lng: rec.lng,
-                    day_number: rec.day,
-                    order: rec.order,
-                    time: rec.time,
-                    duration_minutes: rec.duration,
-                    notes: `Recommended based on your preferences`
-                });
-            }
-            navigate(`/trip-details/${tripId}`);
-        } catch (e) {
-            alert('Failed to accept recommendations: ' + e.message);
-        } finally {
-            setLoading(false);
-        }
-    };
+  setLoading(true);
+  try {
+    for (const rec of recommendations) {
+      await addToItinerary({
+        trip_id: parseInt(tripId, 10),                 // ensure int
+        place_id: `rec_${rec.id}`,
+        place_name: rec.name || `${rec.type} on Day ${rec.day}`,
+        // Fallback to trip center if rec has no coordinates yet
+        lat: rec.lat ?? currentTrip.center_lat,
+        lng: rec.lng ?? currentTrip.center_lng,
+        day_number: rec.day,
+        order: rec.order,
+        time: rec.time,
+        duration_minutes: rec.duration,
+        notes: 'Recommended based on your preferences',
+      });
+    }
+    navigate(`/trip-details/${tripId}`);
+  } catch (e) {
+    console.error('Failed to accept recommendations:', e.response?.data || e.message);
+    alert('Failed to accept recommendations');
+  } finally {
+    setLoading(false);
+  }
+};
+
 
     if (loading) {
         return (

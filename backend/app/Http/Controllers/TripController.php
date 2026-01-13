@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Trip;
-use App\Models\UserPreference;
 use App\Services\RecommendationEngine;
 use Illuminate\Http\Request;
+use Carbon\Carbon; // <--- IMPORTANT: Add this import
 
 class TripController extends Controller
 {
@@ -35,7 +35,8 @@ class TripController extends Controller
     // Create new trip (manual or auto)
     public function store(Request $request)
     {
-        $request->validate([
+        // 1. Validate
+        $validated = $request->validate([
             'title' => 'required|string',
             'destination' => 'required|string',
             'trip_type' => 'required|in:manual,automatic',
@@ -44,35 +45,45 @@ class TripController extends Controller
             'transit_type' => 'required|in:car,bike,walk,bus',
             'center_lat' => 'required|numeric',
             'center_lng' => 'required|numeric',
+            'description' => 'nullable|string'
         ]);
 
-        $days = $request->start_date->diffInDays($request->end_date ?? $request->start_date) + 1;
+        // 2. FIX: Parse dates using Carbon before calculating
+        $start = Carbon::parse($validated['start_date']);
+        $end = $validated['end_date'] ? Carbon::parse($validated['end_date']) : $start->copy();
+        
+        $days = $start->diffInDays($end) + 1;
 
+        // 3. Create Trip
         $trip = Trip::create([
             'user_id' => $request->user()->id,
-            'title' => $request->title,
-            'destination' => $request->destination,
-            'trip_type' => $request->trip_type,
-            'start_date' => $request->start_date,
-            'end_date' => $request->end_date ?? $request->start_date,
-            'transit_type' => $request->transit_type,
-            'center_lat' => $request->center_lat,
-            'center_lng' => $request->center_lng,
+            'title' => $validated['title'],
+            'destination' => $validated['destination'],
+            'trip_type' => $validated['trip_type'],
+            'start_date' => $validated['start_date'],
+            'end_date' => $validated['end_date'] ?? $validated['start_date'],
+            'transit_type' => $validated['transit_type'],
+            'center_lat' => $validated['center_lat'],
+            'center_lng' => $validated['center_lng'],
             'description' => $request->description ?? null,
+            'is_active' => true,      // Default to active
+            'is_published' => false   // Default to private
         ]);
 
-        // If automatic, generate itinerary
-        if ($request->trip_type === 'automatic') {
-            $itineraryItems = $this->recommendationEngine->generateAutoItinerary(
-                $request->user()->id,
-                $request->destination,
-                $days,
-                $request->center_lat,
-                $request->center_lng
-            );
-
-            // We'll populate these in a separate endpoint after getting place data
-            // For now, just mark that it needs population
+        // 4. If automatic, generate itinerary
+        if ($validated['trip_type'] === 'automatic') {
+            try {
+                $this->recommendationEngine->generateAutoItinerary(
+                    $request->user()->id,
+                    $validated['destination'],
+                    $days,
+                    $validated['center_lat'],
+                    $validated['center_lng']
+                );
+            } catch (\Exception $e) {
+                // If AI fails, don't crash the whole trip creation, just log it
+                \Illuminate\Support\Facades\Log::error("Auto Itinerary Failed: " . $e->getMessage());
+            }
         }
 
         return response()->json($trip, 201);
@@ -82,53 +93,65 @@ class TripController extends Controller
     public function update(Request $request, $id)
     {
         $trip = Trip::findOrFail($id);
-        $this->authorize('update', $trip);
+        // Ensure user owns the trip
+        if ($request->user()->id !== $trip->user_id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
 
         $trip->update($request->all());
         return response()->json($trip);
     }
 
     // Delete trip
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $trip = Trip::findOrFail($id);
-        $this->authorize('delete', $trip);
+        if ($request->user()->id !== $trip->user_id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        
         $trip->delete();
         return response()->json(['message' => 'Trip deleted']);
     }
 
-    // Mark trip as active (user is currently on this trip)
-    public function activate($id)
+    // Mark trip as active
+    public function activate(Request $request, $id)
     {
         $trip = Trip::findOrFail($id);
-        $this->authorize('update', $trip);
+        if ($request->user()->id !== $trip->user_id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
 
-        // Deactivate other trips
+        // Deactivate all user's trips
         Trip::where('user_id', $trip->user_id)->update(['is_active' => false]);
         
-        // Activate this trip
+        // Activate this one
         $trip->update(['is_active' => true]);
 
         return response()->json($trip);
     }
 
-    // Get recommendations for auto-generated itinerary
-    public function getRecommendations($id)
-    {
-        $trip = Trip::findOrFail($id);
+    // Get recommendations
+    public function getRecommendations(Trip $trip, RecommendationEngine $engine)
+{
+    $user = auth()->user();
 
-        if ($trip->trip_type !== 'automatic') {
-            return response()->json(['error' => 'Not an automatic trip'], 400);
-        }
+    $days = $trip->start_date && $trip->end_date
+        ? $trip->start_date->diffInDays($trip->end_date) + 1
+        : 3;
 
-        $items = $this->recommendationEngine->generateAutoItinerary(
-            $trip->user_id,
-            $trip->destination,
-            $trip->start_date->diffInDays($trip->end_date) + 1,
-            $trip->center_lat,
-            $trip->center_lng
-        );
+    $items = $engine->generateAutoItinerary(
+        $user->id,
+        $trip->destination,
+        $days,
+        $trip->center_lat,
+        $trip->center_lng
+    );
 
-        return response()->json($items);
-    }
+    // Always respond with an array field
+    return response()->json([
+        'recommendations' => $items ?? [],
+    ]);
+}
+
 }

@@ -55,19 +55,22 @@ export function useTrip() {
     }, [trips]);
 
     // Add place to itinerary
-    const addToItinerary = useCallback(async (itineraryData) => {
-        setLoading(true);
-        try {
-            const { data } = await api.post('/itineraries', itineraryData);
-            setItineraries([...itineraries, data]);
-            return data;
-        } catch (e) {
-            setError(e.message);
-            throw e;
-        } finally {
-            setLoading(false);
-        }
-    }, [itineraries]);
+const addToItinerary = useCallback(async (itineraryData) => {
+  setLoading(true);
+  try {
+    const { data } = await api.post('/itineraries', itineraryData);
+    setItineraries([...itineraries, data]);
+    return data;
+  } catch (e) {
+    // Temporary detailed log
+    console.error('Add itinerary failed:', e.response?.data || e.message);
+    setError(e.message);
+    throw e;
+  } finally {
+    setLoading(false);
+  }
+}, [itineraries]);
+
 
     // Update itinerary item
     const updateItinerary = useCallback(async (id, updates) => {

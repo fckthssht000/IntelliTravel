@@ -38,3 +38,10 @@ body {
   border-right: 2px solid #f3f4f6;
   z-index: -1;
 }
+/* Add this to src/index.css */
+.user-location-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}

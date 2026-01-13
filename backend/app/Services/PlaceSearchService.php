@@ -7,116 +7,100 @@ use Illuminate\Support\Facades\Log;
 
 class PlaceSearchService
 {
-    protected $geoapifyKey;
-    protected $phLatMin, $phLatMax, $phLngMin, $phLngMax;
-
-    public function __construct()
-    {
-        $this->geoapifyKey = env('GEOAPIFY_KEY');
-        $this->phLatMin = env('PH_LAT_MIN', 4.5);
-        $this->phLatMax = env('PH_LAT_MAX', 21.5);
-        $this->phLngMin = env('PH_LNG_MIN', 116.0);
-        $this->phLngMax = env('PH_LNG_MAX', 127.0);
-    }
+    protected $baseUrl = 'https://nominatim.openstreetmap.org';
 
     /**
-     * Search for ANY place (no category restriction)
-     * Useful for itinerary builder where user searches freely
+     * Search for places
      */
-    public function searchPlaces($query, $lat, $lng, $radiusMeters = 10000)
+    public function searchPlaces($query, $lat = null, $lng = null, $radius = 10000)
     {
+        $params = [
+            'q' => $query,
+            'format' => 'json',
+            'addressdetails' => 1,
+            'limit' => 10,
+            'countrycodes' => 'ph',
+        ];
+
+        // Bias towards location if provided
+        if ($lat && $lng) {
+            $delta = 0.1; // Approx 10km
+            $params['viewbox'] = ($lng - $delta) . ',' . ($lat - $delta) . ',' . ($lng + $delta) . ',' . ($lat + $delta);
+            $params['bounded'] = 1;
+        }
+
         try {
-            // Verify location is in Philippines
-            if (!$this->isInPhilippines($lat, $lng)) {
+            Log::info("Searching Nominatim: $query");
+
+            // 1. Force User-Agent (Required by Nominatim Policy)
+            // 2. Disable SSL Verification (verify => false) for local dev
+            $response = Http::withOptions([
+                'verify' => false, 
+            ])
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (compatible; IntelliTravel/1.0; +http://localhost)' 
+            ])
+            ->get("{$this->baseUrl}/search", $params);
+
+            if ($response->failed()) {
+                Log::error("Nominatim API Error: " . $response->status() . " - " . $response->body());
                 return [];
             }
 
-            $response = Http::withoutVerifying()->get('https://api.geoapify.com/v2/places', [
-                'text' => $query,
-                'filter' => "circle:{$lng},{$lat},{$radiusMeters}",
-                'limit' => 50,
-                'apiKey' => $this->geoapifyKey,
-            ]);
+            return $this->formatResults($response->json());
 
-            if ($response->failed()) {
-                throw new \Exception("Geoapify API Error");
-            }
-
-            $features = $response->json()['features'] ?? [];
-
-            return array_map(fn($f) => $this->formatPlace($f), $features);
         } catch (\Exception $e) {
-            Log::error("Place Search Error: " . $e->getMessage());
+            Log::error("PlaceSearchService Exception: " . $e->getMessage());
             return [];
         }
     }
 
-    /**
-     * Search nearby places of specific types
-     * Used for suggestions between waypoints
-     */
-    public function searchNearby($lat, $lng, $types = ['restaurant', 'hotel', 'fuel'], $radiusMeters = 5000)
+    public function searchNearby($lat, $lng, $categories = [])
     {
+        $query = is_array($categories) ? implode(',', $categories) : ($categories ?? 'tourism');
+        
+        $params = [
+            'q' => $query,
+            'format' => 'json',
+            'addressdetails' => 1,
+            'limit' => 20,
+            'countrycodes' => 'ph',
+            'viewbox' => ($lng-0.05) . ',' . ($lat-0.05) . ',' . ($lng+0.05) . ',' . ($lat+0.05),
+            'bounded' => 1
+        ];
+
         try {
-            if (!$this->isInPhilippines($lat, $lng)) {
-                return [];
-            }
+            $response = Http::withOptions(['verify' => false])
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; IntelliTravel/1.0; +http://localhost)'])
+                ->get("{$this->baseUrl}/search", $params);
 
-            $categories = implode(',', $types);
-            
-            $response = Http::withoutVerifying()->get('https://api.geoapify.com/v2/places', [
-                'categories' => $categories,
-                'filter' => "circle:{$lng},{$lat},{$radiusMeters}",
-                'limit' => 20,
-                'apiKey' => $this->geoapifyKey,
-            ]);
-
-            if ($response->failed()) {
-                return [];
-            }
-
-            $features = $response->json()['features'] ?? [];
-
-            return array_map(fn($f) => $this->formatPlace($f), $features);
+            return $this->formatResults($response->json());
         } catch (\Exception $e) {
             Log::error("Nearby Search Error: " . $e->getMessage());
             return [];
         }
     }
 
-    /**
-     * Find gas stations along a route
-     */
-    public function findGasStations($lat, $lng, $radiusMeters = 3000)
+    public function findGasStations($lat, $lng)
     {
-        return $this->searchNearby($lat, $lng, ['fuel'], $radiusMeters);
+        return $this->searchNearby($lat, $lng, 'gas station');
     }
 
-    /**
-     * Format Geoapify response
-     */
-    private function formatPlace($feature)
+    protected function formatResults($data)
     {
-        $props = $feature['properties'];
-        return [
-            'id' => $props['place_id'] ?? uniqid(),
-            'name' => $props['name'] ?? 'Unnamed Place',
-            'lat' => $feature['geometry']['coordinates'][1],
-            'lng' => $feature['geometry']['coordinates'][0],
-            'address' => $props['formatted'] ?? '',
-            'category' => explode('.', $props['categories'][0] ?? 'unknown')[0],
-            'rating' => null,
-            'reviews' => 0,
-            'source' => 'geoapify'
-        ];
-    }
+        if (empty($data) || !is_array($data)) return [];
 
-    /**
-     * Verify location is within Philippines
-     */
-    private function isInPhilippines($lat, $lng)
-    {
-        return $lat >= $this->phLatMin && $lat <= $this->phLatMax &&
-               $lng >= $this->phLngMin && $lng <= $this->phLngMax;
+        return array_map(function ($item) {
+            return [
+                'place_id' => (string) ($item['place_id'] ?? uniqid()),
+                'name' => $item['name'] ?? explode(',', $item['display_name'])[0],
+                'address' => $item['display_name'],
+                'lat' => (float) $item['lat'],
+                'lng' => (float) $item['lon'],
+                'category' => $item['class'] ?? 'unknown',
+                'type' => $item['type'] ?? 'place',
+                'source' => 'openstreetmap'
+            ];
+        }, $data);
     }
 }

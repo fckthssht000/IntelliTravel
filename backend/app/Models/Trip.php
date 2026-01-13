@@ -13,14 +13,22 @@ class Trip extends Model
     ];
 
     protected $casts = [
-        'route_data' => 'json',
         'start_date' => 'date',
         'end_date' => 'date',
+        'route_data' => 'array', // Important for JSON handling
+        'is_active' => 'boolean',
+        'is_published' => 'boolean',
     ];
 
     public function user()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsToMany(User::class, 'trip_user')
+                ->withPivot('role', 'status')
+                ->withTimestamps();
+    }
+    public function messages()
+    {
+        return $this->hasMany(ChatMessage::class);
     }
 
     public function itineraries()

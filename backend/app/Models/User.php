@@ -63,4 +63,8 @@ class User extends Authenticatable
     {
         return $this->hasMany(TripVisit::class);
     }
+    public function sharedTrips()
+    {
+        return $this->belongsToMany(Trip::class, 'trip_user');
+    }
 }

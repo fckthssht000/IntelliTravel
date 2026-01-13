@@ -55,7 +55,7 @@ export default function TripsListPage() {
                     </div>
                 </div>
                 <button 
-                    onClick={() => navigate('/home')}
+                    onClick={() => navigate('/trip-create')}
                     className="bg-blue-600 text-white p-3 rounded-full shadow-lg active:scale-90 transition-transform"
                 >
                     <Plus size={24} />

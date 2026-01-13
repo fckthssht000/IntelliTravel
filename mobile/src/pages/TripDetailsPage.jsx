@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Edit2, Share2, Download, MapPin, Calendar, Clock, Trash2 } from 'lucide-react';
+import { 
+  ArrowLeft, Edit2, Share2, Download, MapPin, 
+  Calendar, Clock, Trash2, UserPlus, MessageSquare, X 
+} from 'lucide-react'; // <--- Added New Icons
 import { MapContainer, TileLayer, Marker, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import { useTrip } from '../hooks/useTrip';
 import ItineraryTimeline from '../components/ItineraryTimeline';
 import WeatherWidget from '../components/WeatherWidget';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
+import api from '../lib/axios'; // <--- Import API
 
 // Fix Leaflet icons
 import icon from 'leaflet/dist/images/marker-icon.png';
@@ -23,6 +27,11 @@ export default function TripDetailsPage() {
     const [routeDetails, setRouteDetails] = useState(null);
     const [showStats, setShowStats] = useState(false);
 
+    // --- NEW: Collaboration State ---
+    const [showInviteModal, setShowInviteModal] = useState(false);
+    const [inviteEmail, setInviteEmail] = useState('');
+    const [inviting, setInviting] = useState(false);
+
     useEffect(() => {
         fetchTrip(tripId).then(async () => {
             try {
@@ -34,6 +43,22 @@ export default function TripDetailsPage() {
             setLoading(false);
         });
     }, [tripId]);
+
+    // --- NEW: Invite Handler ---
+    const handleInvite = async (e) => {
+        e.preventDefault();
+        setInviting(true);
+        try {
+            await api.post(`/trips/${tripId}/invite`, { email: inviteEmail });
+            alert("Invitation sent successfully!");
+            setShowInviteModal(false);
+            setInviteEmail('');
+        } catch (error) {
+            alert(error.response?.data?.message || "Failed to send invitation.");
+        } finally {
+            setInviting(false);
+        }
+    };
 
     if (loading) {
         return (
@@ -51,22 +76,16 @@ export default function TripDetailsPage() {
         ? Math.max(...itineraries.map(i => i.day_number))
         : 1;
 
-    const dayItems = itineraries
-        .filter(i => i.day_number === selectedDay)
-        .sort((a, b) => a.order - b.order);
-
-    // Calculate trip stats
     const totalDistance = routeDetails?.total_distance || 0;
     const totalDuration = routeDetails?.total_duration || 0;
     const totalPlaces = itineraries.length;
 
-    // Get route geometry for polyline
     const routeCoordinates = routeDetails?.route?.geometry?.coordinates
         ? routeDetails.route.geometry.coordinates.map(c => [c[1], c[0]])
         : [];
 
     return (
-        <div className="min-h-screen bg-gray-50">
+        <div className="min-h-screen bg-gray-50 relative"> {/* Relative for Modal */}
             {/* Header */}
             <div className="bg-white p-4 shadow-sm border-b border-gray-100 sticky top-0 z-20">
                 <div className="flex items-center justify-between mb-4">
@@ -79,12 +98,22 @@ export default function TripDetailsPage() {
                             <p className="text-xs text-gray-500">{currentTrip.destination}</p>
                         </div>
                     </div>
+                    
+                    {/* --- NEW: Collaboration Buttons --- */}
                     <div className="flex gap-2">
-                        <button className="p-2 hover:bg-gray-100 rounded-full" title="Share">
-                            <Share2 size={20} className="text-gray-600" />
+                        <button 
+                            onClick={() => setShowInviteModal(true)} 
+                            className="p-2 bg-blue-50 hover:bg-blue-100 rounded-full text-blue-600" 
+                            title="Invite Friends"
+                        >
+                            <UserPlus size={20} />
                         </button>
-                        <button className="p-2 hover:bg-gray-100 rounded-full" title="Download">
-                            <Download size={20} className="text-gray-600" />
+                        <button 
+                            onClick={() => navigate(`/chat/${tripId}`)} 
+                            className="p-2 bg-green-50 hover:bg-green-100 rounded-full text-green-600" 
+                            title="Group Chat"
+                        >
+                            <MessageSquare size={20} />
                         </button>
                     </div>
                 </div>
@@ -117,12 +146,10 @@ export default function TripDetailsPage() {
                     >
                         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
                         
-                        {/* Route line */}
                         {routeCoordinates.length > 0 && (
                             <Polyline positions={routeCoordinates} color="#2563eb" weight={4} opacity={0.7} />
                         )}
 
-                        {/* Place markers */}
                         {itineraries.map((item, idx) => (
                             <Marker
                                 key={item.id}
@@ -241,6 +268,61 @@ export default function TripDetailsPage() {
                     )}
                 </motion.div>
             )}
+
+            {/* --- NEW: Invite Modal --- */}
+            <AnimatePresence>
+                {showInviteModal && (
+                    <motion.div 
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 bg-black/50 z-[2000] flex items-center justify-center p-4"
+                    >
+                        <motion.div 
+                            initial={{ scale: 0.9 }}
+                            animate={{ scale: 1 }}
+                            exit={{ scale: 0.9 }}
+                            className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl relative"
+                        >
+                            <button 
+                                onClick={() => setShowInviteModal(false)}
+                                className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+                            >
+                                <X size={20} />
+                            </button>
+
+                            <div className="text-center mb-6">
+                                <div className="bg-blue-100 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3">
+                                    <UserPlus className="text-blue-600 w-6 h-6" />
+                                </div>
+                                <h3 className="text-xl font-bold text-gray-900">Invite Friends</h3>
+                                <p className="text-sm text-gray-500">Add people to plan this trip with you.</p>
+                            </div>
+
+                            <form onSubmit={handleInvite}>
+                                <div className="mb-4">
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
+                                    <input 
+                                        type="email" 
+                                        required
+                                        placeholder="friend@example.com"
+                                        className="w-full border border-gray-300 px-3 py-2 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                                        value={inviteEmail}
+                                        onChange={e => setInviteEmail(e.target.value)}
+                                    />
+                                </div>
+                                <button 
+                                    type="submit" 
+                                    disabled={inviting}
+                                    className="w-full bg-blue-600 text-white py-3 rounded-lg font-bold hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                                >
+                                    {inviting ? 'Sending...' : 'Send Invite'}
+                                </button>
+                            </form>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </div>
     );
 }

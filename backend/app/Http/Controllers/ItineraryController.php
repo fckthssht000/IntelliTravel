@@ -41,13 +41,28 @@ class ItineraryController extends Controller
         ]);
 
         $trip = Trip::findOrFail($request->trip_id);
-        $this->authorize('update', $trip);
+        
+        // Authorization check (ensure user owns trip)
+        if ($request->user()->id !== $trip->user_id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
 
-        // Get weather for this location
-        $weather = $this->weatherService->getWeather($request->lat, $request->lng);
+        // Get weather (Handle failures gracefully)
+        $weather = [];
+        try {
+            $weather = $this->weatherService->getWeather($request->lat, $request->lng);
+        } catch (\Exception $e) {
+            // Ignore weather errors, proceed with itinerary creation
+            \Illuminate\Support\Facades\Log::warning('Weather service failed: ' . $e->getMessage());
+        }
 
-        // Find nearby gas stations
-        $gasStations = $this->placeSearchService->findGasStations($request->lat, $request->lng);
+        // Find gas stations (Handle failures gracefully)
+        $gasStations = [];
+        try {
+            $gasStations = $this->placeSearchService->findGasStations($request->lat, $request->lng);
+        } catch (\Exception $e) {
+            // Ignore search errors
+        }
 
         $itinerary = Itinerary::create([
             'trip_id' => $request->trip_id,
@@ -63,7 +78,8 @@ class ItineraryController extends Controller
             'duration_minutes' => $request->duration_minutes ?? 120,
             'weather_summary' => $weather['summary'] ?? null,
             'weather_icon' => $weather['icon'] ?? null,
-            'nearby_gas_stations' => $gasStations,
+            // FIX: Ensure this is saved as JSON string if not cast in model
+            'nearby_gas_stations' => json_encode($gasStations), 
         ]);
 
         return response()->json($itinerary, 201);
@@ -73,9 +89,33 @@ class ItineraryController extends Controller
     public function update(Request $request, $id)
     {
         $itinerary = Itinerary::findOrFail($id);
-        $this->authorize('update', $itinerary->trip);
+        
+        // 1. Manually check ownership if Policy is missing/failing
+        if ($request->user()->id !== $itinerary->trip->user_id) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
 
-        $itinerary->update($request->all());
+        // 2. Validate Input
+        $request->validate([
+            'time' => 'nullable|date_format:H:i',
+            'duration_minutes' => 'nullable|integer|min:1',
+            'notes' => 'nullable|string'
+        ]);
+
+        // 3. Filter Input
+        // Only allow updating these specific fields to avoid overwriting computed data
+        // like lat/lng/gas stations accidentally.
+        $data = $request->only([
+            'time', 
+            'duration_minutes', 
+            'notes', 
+            'day_number', 
+            'order'
+        ]);
+
+        // 4. Update
+        $itinerary->update($data);
+
         return response()->json($itinerary);
     }
 
@@ -156,19 +196,26 @@ class ItineraryController extends Controller
         $waypoints = $itineraries->map(fn($i) => [$i->lat, $i->lng])->toArray();
 
         $routeService = new RouteService();
-        $route = $routeService->calculateRoute($waypoints, $trip->transit_type ?? 'car');
+        
+        try {
+            $route = $routeService->calculateRoute($waypoints, $trip->transit_type ?? 'car');
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error("Route Calculation Failed: " . $e->getMessage());
+            return response()->json(['error' => 'Route service unavailable'], 500);
+        }
 
-        if (!$route) {
+        // Validate response structure
+        if (!$route || !isset($route['routes'][0])) {
             return response()->json(['error' => 'Could not calculate route'], 400);
         }
 
-        $speedInfo = $routeService->getSpeedLimits($route['routes'][0] ?? []);
+        $speedInfo = $routeService->getSpeedLimits($route['routes'][0]);
 
         return response()->json([
-            'route' => $route['routes'][0] ?? null,
+            'route' => $route['routes'][0],
             'speed_limits' => $speedInfo,
-            'total_distance' => $route['routes'][0]['distance'] / 1000 ?? 0,
-            'total_duration' => $route['routes'][0]['duration'] / 60 ?? 0,
+            'total_distance' => ($route['routes'][0]['distance'] ?? 0) / 1000,
+            'total_duration' => ($route['routes'][0]['duration'] ?? 0) / 60,
         ]);
     }
 
@@ -181,8 +228,9 @@ class ItineraryController extends Controller
             'lng' => 'required|numeric',
         ]);
 
+        // FIX: Ensure this calls the method we renamed in Step 2 of the previous turn
         $places = $this->placeSearchService->searchPlaces(
-            $request->query,
+            $request->query('query'), // Use 'query' method to get GET param safely
             $request->lat,
             $request->lng,
             $request->radius ?? 10000

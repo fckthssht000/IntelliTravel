@@ -8,13 +8,21 @@ export function useWeather() {
     const getWeather = useCallback(async (lat, lng) => {
         setLoading(true);
         try {
+            // FIX: Use import.meta.env.VITE_OPENWEATHER_KEY
+            const apiKey = import.meta.env.VITE_OPENWEATHER_KEY;
+            
+            if (!apiKey) {
+                console.error("Missing OpenWeather API Key");
+                return null;
+            }
+
             const response = await axios.get(
                 `https://api.openweathermap.org/data/2.5/weather`,
                 {
                     params: {
                         lat,
                         lon: lng,
-                        appid: process.env.REACT_APP_OPENWEATHER_KEY,
+                        appid: apiKey,
                         units: 'metric'
                     }
                 }
@@ -28,8 +36,8 @@ export function useWeather() {
                 description: data.weather[0].main,
                 icon: data.weather[0].icon,
                 windSpeed: data.wind.speed,
-                rainChance: data.clouds.all,
-                summary: `${data.weather[0].main}, ${data.main.temp}°C`
+                rainChance: data.clouds?.all || 0,
+                summary: `${data.weather[0].main}, ${Math.round(data.main.temp)}°C`
             };
 
             setWeather(weatherData);
@@ -43,7 +51,6 @@ export function useWeather() {
     }, []);
 
     const getWeatherIcon = (iconCode) => {
-        // Map OpenWeather icon codes to emojis
         const iconMap = {
             '01d': '☀️', '01n': '🌙',
             '02d': '⛅', '02n': '☁️',

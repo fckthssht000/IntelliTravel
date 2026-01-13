@@ -68,9 +68,10 @@ export default function PlaceSearchInput({ lat, lng, onSelect, placeholder = "Se
                         exit={{ opacity: 0, y: -10 }}
                         className="absolute top-full left-0 w-full mt-2 bg-white rounded-2xl shadow-xl overflow-hidden border border-gray-100 z-50 max-h-96 overflow-y-auto"
                     >
-                        {results.map((place) => (
+                        {results.map((place, index) => ( // 1. Add index here
                             <button
-                                key={place.id}
+                                // 2. Use place.place_id OR place.id OR fall back to index
+                                key={place.place_id || place.id || index} 
                                 onClick={() => handleSelect(place)}
                                 className="w-full text-left px-4 py-3 hover:bg-gray-50 flex items-center gap-3 border-b border-gray-50 last:border-0 transition"
                             >

@@ -13,8 +13,9 @@ import ProfilePage from './pages/ProfilePage';
 import TripCreatePage from './pages/TripCreatePage';
 import ManualItineraryBuilder from './pages/ManualItineraryBuilder';
 import AutoItineraryPage from './pages/AutoItineraryPage';
-
-
+import LiveNavigationPage from './pages/LiveNavigationPage'; // <--- IMPORT THIS
+import ChatPage from './pages/ChatPage';
+import PrivacySecurityPage from './pages/PrivacySecurityPage';
 
 const ProtectedRoute = ({ children }) => {
     const { user, loading } = useAuth();
@@ -32,34 +33,34 @@ export default function App() {
         <BrowserRouter>
             <AuthProvider>
                 <Routes>
-                    {/* Public Routes */}
+                    {/* Public / Standalone Routes */}
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/auth/callback" element={<GoogleCallback />} />
+                    
+                    {/* Trip Creation & Tools (No Layout) */}
                     <Route path="/trip-create" element={<TripCreatePage />} />
                     <Route path="/trip-builder/:tripId" element={<ManualItineraryBuilder />} />
-                    <Route path="/trip-generator/:tripId" element={<AutoItineraryPage />} /> {/* We'll build this next */}
-                    <Route path="/trip-details/:tripId" element={<TripDetailsPage />} /> {/* Already have this */}
+                    <Route path="/trip-generator/:tripId" element={<AutoItineraryPage />} />
+                    <Route path="/trip-details/:tripId" element={<TripDetailsPage />} />
                     
-                    {/* Protected Routes with Layout */}
+                    {/* FIX: Add Navigation Route Here */}
+                    <Route path="/navigation/:tripId" element={<LiveNavigationPage />} />
+
+                    {/* Protected Routes with Layout (Sidebar, Header) */}
                     <Route element={
                         <ProtectedRoute>
                             <Layout />
                         </ProtectedRoute>
                     }>
-                        {/* Main Pages */}
                         <Route path="/home" element={<Home />} />
                         <Route path="/map" element={<MapPage />} />
-                        
-                        {/* Route Planner */}
                         <Route path="/route" element={<RoutePlannerPage />} />
-                        
-                        {/* Trips Management */}
                         <Route path="/trips" element={<TripsListPage />} />
                         <Route path="/trips/:tripId" element={<TripDetailsPage />} />
-                        
-                        {/* Profile */}
                         <Route path="/profile" element={<ProfilePage />} />
+                        <Route path="chat/:tripId" element={<ChatPage />} />
+                        <Route path="profile/security" element={<PrivacySecurityPage />} />
                     </Route>
                     
                     {/* Default Redirect */}

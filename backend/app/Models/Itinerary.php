@@ -15,7 +15,9 @@ class Itinerary extends Model
     ];
 
     protected $casts = [
-        'nearby_gas_stations' => 'json',
+        'nearby_gas_stations' => 'array', // Automatically handles json_encode/decode
+        'lat' => 'float',
+        'lng' => 'float',
     ];
 
     public function trip()
